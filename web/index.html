@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KuroNES — Rust + WebAssembly NES Emulator</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="console-shell">
+    <header class="console-header">
+      <div class="brand">
+        <span class="power-led" id="powerLed"></span>
+        <h1>KuroNES</h1>
+        <span class="badge">RUST + WASM</span>
+      </div>
+      <div class="telemetry">
+        <span id="romName">Demo ROM (6502)</span>
+        <span class="sep">·</span>
+        <span id="mapperBadge">Mapper 0</span>
+        <span class="sep">·</span>
+        <span id="fpsCounter">-- FPS</span>
+      </div>
+    </header>
+
+    <section class="screen-bezel" id="dropZone">
+      <canvas id="nesCanvas" width="256" height="240"></canvas>
+      <div class="drop-overlay" id="dropOverlay">Drop .nes ROM file to boot</div>
+    </section>
+
+    <footer class="controls-bar">
+      <div class="actions">
+        <label class="btn btn-primary" for="romInput">Load .nes ROM</label>
+        <input id="romInput" type="file" accept=".nes" hidden />
+        <button class="btn" id="demoBtn" type="button">Reset Demo ROM</button>
+      </div>
+      <div class="keymap">
+        <span><kbd>Arrows</kbd> / <kbd>WASD</kbd> D-Pad</span>
+        <span><kbd>Z</kbd> A</span>
+        <span><kbd>X</kbd> B</span>
+        <span><kbd>Enter</kbd> Start</span>
+        <span><kbd>Shift</kbd> Select</span>
+      </div>
+    </footer>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
