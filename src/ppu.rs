@@ -154,6 +154,17 @@ impl Ppu {
     /// Advance the PPU by `cycles` PPU dots (3 PPU dots = 1 CPU cycle).
     /// Returns `true` if a new full frame just entered VBlank.
     pub fn tick(&mut self, cycles: u32, chr_rom: &[u8], mirroring: Mirroring) -> bool {
+        self.tick_banks(cycles, &chr_rom[0..4096], &chr_rom[4096..8192], mirroring)
+    }
+
+    /// Advance the PPU by `cycles` PPU dots using explicit 4 KB CHR slices.
+    pub fn tick_banks(
+        &mut self,
+        cycles: u32,
+        chr_lo: &[u8],
+        chr_hi: &[u8],
+        mirroring: Mirroring,
+    ) -> bool {
         let mut entered_vblank = false;
         for _ in 0..cycles {
             self.dot += 1;
@@ -170,8 +181,8 @@ impl Ppu {
                 if (self.ctrl & 0x80) != 0 {
                     self.nmi_interrupt = true;
                 }
-                self.render_background(chr_rom, mirroring);
-                self.render_sprites(chr_rom);
+                self.render_background_banks(chr_lo, chr_hi, mirroring);
+                self.render_sprites_banks(chr_lo, chr_hi);
                 entered_vblank = true;
             } else if self.scanline == 261 && self.dot == 1 {
                 self.status &= !0x80; // Clear VBlank flag
@@ -181,8 +192,19 @@ impl Ppu {
         entered_vblank
     }
 
+    #[inline]
+    fn read_chr(chr_rom: &[u8], addr: usize) -> u8 {
+        chr_rom.get(addr).copied().unwrap_or(0)
+    }
+
     /// Render the `256x240` scrolled background from the 4-nametable space into `frame_buffer`.
+    /// `chr_rom` must be at least 8 KB (representing the active `0x0000..=0x1FFF` pattern tables).
     pub fn render_background(&mut self, chr_rom: &[u8], mirroring: Mirroring) {
+        self.render_background_banks(&chr_rom[0..4096], &chr_rom[4096..8192], mirroring);
+    }
+
+    /// Render the `256x240` scrolled background using explicit 4 KB pattern table slices.
+    pub fn render_background_banks(&mut self, chr_lo: &[u8], chr_hi: &[u8], mirroring: Mirroring) {
         let bank_offset: usize = if (self.ctrl & 0x10) != 0 { 0x1000 } else { 0x0000 };
         let bg_color = SYSTEM_PALETTE[(self.palette_ram[0] & 0x3F) as usize];
 
@@ -220,8 +242,10 @@ impl Ppu {
                 let shift = ((tile_y % 4) / 2) * 4 + ((tile_x % 4) / 2) * 2;
                 let palette_idx = ((attr_byte >> shift) & 0x03) as usize;
 
-                let plane0 = chr_rom.get(tile_addr + row).copied().unwrap_or(0);
-                let plane1 = chr_rom.get(tile_addr + row + 8).copied().unwrap_or(0);
+                let chr_bank = if tile_addr < 4096 { chr_lo } else { chr_hi };
+                let bank_addr = tile_addr & 0x0FFF;
+                let plane0 = Self::read_chr(chr_bank, bank_addr + row);
+                let plane1 = Self::read_chr(chr_bank, bank_addr + row + 8);
                 let bit = 7 - col;
                 let color_idx = (((plane1 >> bit) & 1) << 1) | ((plane0 >> bit) & 1);
 
@@ -243,6 +267,11 @@ impl Ppu {
 
     /// Render the 64 OAM sprites (`4` bytes each, 8x8 or 8x16) on top of `frame_buffer`.
     pub fn render_sprites(&mut self, chr_rom: &[u8]) {
+        self.render_sprites_banks(&chr_rom[0..4096], &chr_rom[4096..8192]);
+    }
+
+    /// Render the 64 OAM sprites using explicit 4 KB pattern table slices.
+    pub fn render_sprites_banks(&mut self, chr_lo: &[u8], chr_hi: &[u8]) {
         let sprite_16 = (self.ctrl & 0x20) != 0;
         let sprite_height = if sprite_16 { 16 } else { 8 };
         let bank_8x8: usize = if (self.ctrl & 0x08) != 0 { 0x1000 } else { 0x0000 };
@@ -280,8 +309,10 @@ impl Ppu {
                 };
 
                 let tile_addr = bank_offset + actual_tile * 16;
-                let plane0 = chr_rom.get(tile_addr + tile_row).copied().unwrap_or(0);
-                let plane1 = chr_rom.get(tile_addr + tile_row + 8).copied().unwrap_or(0);
+                let chr_bank = if tile_addr < 4096 { chr_lo } else { chr_hi };
+                let bank_addr = tile_addr & 0x0FFF;
+                let plane0 = Self::read_chr(chr_bank, bank_addr + tile_row);
+                let plane1 = Self::read_chr(chr_bank, bank_addr + tile_row + 8);
 
                 for col in 0..8usize {
                     let px = sprite_x + col;

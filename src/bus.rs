@@ -27,6 +27,8 @@ pub trait Bus {
 pub struct NesBus {
     /// 2 KB of internal CPU work RAM (`0x0000..=0x07FF`, mirrored up to `0x1FFF`).
     ram: [u8; 2048],
+    /// 8 KB of cartridge PRG-RAM (`0x6000..=0x7FFF`, used by MMC1 games).
+    prg_ram: [u8; 8192],
     /// 2C02 Picture Processing Unit (`0x2000..=0x3FFF`).
     pub ppu: Ppu,
     /// 2A03 Audio Processing Unit (`0x4000..=0x4013`, `0x4015`).
@@ -41,6 +43,7 @@ impl NesBus {
     pub fn new(cartridge: Cartridge) -> Self {
         Self {
             ram: [0; 2048],
+            prg_ram: [0; 8192],
             ppu: Ppu::new(),
             apu: Apu::new(),
             joypad1: Joypad::new(),
@@ -51,9 +54,9 @@ impl NesBus {
     /// Advance the PPU by `ppu_cycles` dots.
     /// Returns `(entered_vblank, nmi_triggered)`.
     pub fn tick_ppu(&mut self, ppu_cycles: u32) -> (bool, bool) {
-        let entered_vblank =
-            self.ppu
-                .tick(ppu_cycles, &self.cartridge.chr_rom, self.cartridge.mirroring);
+        let mirroring = self.cartridge.active_mirroring();
+        let (chr_lo, chr_hi) = self.cartridge.chr_4kb_banks();
+        let entered_vblank = self.ppu.tick_banks(ppu_cycles, chr_lo, chr_hi, mirroring);
         let nmi = if self.ppu.nmi_interrupt {
             self.ppu.nmi_interrupt = false;
             true
@@ -73,12 +76,14 @@ impl Bus for NesBus {
             0x2000..=0x3FFF => self.ppu.read_register(
                 addr,
                 &self.cartridge.chr_rom,
-                self.cartridge.mirroring,
+                self.cartridge.active_mirroring(),
             ),
             // APU status register
             0x4015 => self.apu.read_status(),
             // Player 1 controller
             0x4016 => self.joypad1.read(),
+            // Cartridge PRG-RAM (0x6000..=0x7FFF)
+            0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize],
             // Cartridge PRG-ROM space
             0x8000..=0xFFFF => self.cartridge.read_prg(addr),
             _ => 0,
@@ -88,13 +93,16 @@ impl Bus for NesBus {
     fn write(&mut self, addr: u16, data: u8) {
         match addr {
             0x0000..=0x1FFF => self.ram[(addr & 0x07FF) as usize] = data,
-            0x2000..=0x3FFF => self.ppu.write_register(
-                addr,
-                data,
-                &mut self.cartridge.chr_rom,
-                self.cartridge.has_chr_ram,
-                self.cartridge.mirroring,
-            ),
+            0x2000..=0x3FFF => {
+                let mirroring = self.cartridge.active_mirroring();
+                self.ppu.write_register(
+                    addr,
+                    data,
+                    &mut self.cartridge.chr_rom,
+                    self.cartridge.has_chr_ram,
+                    mirroring,
+                );
+            }
             // APU registers
             0x4000..=0x4013 | 0x4015 => self.apu.write_register(addr, data),
             // OAM DMA: copy 256 bytes from CPU page `data * 0x0100` into PPU OAM
@@ -107,6 +115,8 @@ impl Bus for NesBus {
             }
             // Player 1 controller strobe
             0x4016 => self.joypad1.write(data),
+            // Cartridge PRG-RAM
+            0x6000..=0x7FFF => self.prg_ram[(addr - 0x6000) as usize] = data,
             0x8000..=0xFFFF => self.cartridge.write_prg(addr, data),
             _ => {}
         }

@@ -27,8 +27,16 @@ pub struct Cartridge {
     pub mirroring: Mirroring,
     /// True when the cartridge has 0 CHR-ROM banks and uses 8 KB writable CHR-RAM.
     pub has_chr_ram: bool,
-    /// Active 16 KB switchable PRG bank (used by Mapper 2 / UxROM).
+    /// Active 16 KB switchable PRG bank (used by Mapper 1 & Mapper 2).
     prg_bank: usize,
+    /// MMC1 (Mapper 1) 5-bit serial shift register (0x10 = empty).
+    mmc1_shift: u8,
+    /// MMC1 control register (defaults to 0x0C: PRG mode 3, fix last bank).
+    mmc1_control: u8,
+    /// MMC1 4 KB CHR bank 0.
+    mmc1_chr0: usize,
+    /// MMC1 4 KB CHR bank 1.
+    mmc1_chr1: usize,
 }
 
 impl Cartridge {
@@ -48,7 +56,7 @@ impl Cartridge {
         let flags7 = bytes[7];
 
         let mapper = (flags7 & 0xF0) | (flags6 >> 4);
-        if mapper != 0 && mapper != 2 {
+        if mapper != 0 && mapper != 1 && mapper != 2 {
             return Err(RomError::UnsupportedMapper(mapper));
         }
 
@@ -86,12 +94,80 @@ impl Cartridge {
             mirroring,
             has_chr_ram,
             prg_bank: 0,
+            mmc1_shift: 0x10,
+            mmc1_control: 0x0C,
+            mmc1_chr0: 0,
+            mmc1_chr1: 0,
         })
+    }
+
+    /// Return the active nametable mirroring (dynamic on MMC1, fixed on NROM/UxROM).
+    pub fn active_mirroring(&self) -> Mirroring {
+        if self.mapper == 1 {
+            match self.mmc1_control & 0x03 {
+                2 => Mirroring::Vertical,
+                3 => Mirroring::Horizontal,
+                _ => Mirroring::Horizontal,
+            }
+        } else {
+            self.mirroring
+        }
+    }
+
+    /// Return the two active 4 KB CHR slices (`0x0000..=0x0FFF` and `0x1000..=0x1FFF`).
+    pub fn chr_4kb_banks(&self) -> (&[u8], &[u8]) {
+        let num_4kb = (self.chr_rom.len() / 4096).max(1);
+        if self.mapper == 1 {
+            if (self.mmc1_control & 0x10) == 0 {
+                // 8 KB CHR mode
+                let bank = (self.mmc1_chr0 & 0x1E) % num_4kb;
+                let bank2 = (bank + 1) % num_4kb;
+                (
+                    &self.chr_rom[bank * 4096..(bank + 1) * 4096],
+                    &self.chr_rom[bank2 * 4096..(bank2 + 1) * 4096],
+                )
+            } else {
+                // Two independent 4 KB CHR banks
+                let b0 = self.mmc1_chr0 % num_4kb;
+                let b1 = self.mmc1_chr1 % num_4kb;
+                (
+                    &self.chr_rom[b0 * 4096..(b0 + 1) * 4096],
+                    &self.chr_rom[b1 * 4096..(b1 + 1) * 4096],
+                )
+            }
+        } else {
+            let b1 = 1 % num_4kb;
+            (
+                &self.chr_rom[0..4096],
+                &self.chr_rom[b1 * 4096..(b1 + 1) * 4096],
+            )
+        }
     }
 
     /// Read a byte from PRG-ROM mapped at CPU address `0x8000..=0xFFFF`.
     pub fn read_prg(&self, addr: u16) -> u8 {
         match self.mapper {
+            1 => {
+                let num_banks = (self.prg_rom.len() / Self::PRG_BANK_SIZE).max(1);
+                let mode = (self.mmc1_control >> 2) & 0x03;
+                let bank = match mode {
+                    0 | 1 => {
+                        // 32 KB mode (switchable pair)
+                        let base = (self.prg_bank & 0x0E) % num_banks;
+                        if addr < 0xC000 { base } else { (base + 1) % num_banks }
+                    }
+                    2 => {
+                        // Fix first bank at 0x8000, switch 0xC000
+                        if addr < 0xC000 { 0 } else { self.prg_bank % num_banks }
+                    }
+                    _ => {
+                        // Mode 3: switch 0x8000, fix last bank at 0xC000
+                        if addr < 0xC000 { self.prg_bank % num_banks } else { num_banks - 1 }
+                    }
+                };
+                let offset = (addr as usize) & (Self::PRG_BANK_SIZE - 1);
+                self.prg_rom[bank * Self::PRG_BANK_SIZE + offset]
+            }
             2 => {
                 let num_banks = (self.prg_rom.len() / Self::PRG_BANK_SIZE).max(1);
                 let bank = if addr < 0xC000 {
@@ -114,11 +190,34 @@ impl Cartridge {
         }
     }
 
-    /// Handle CPU writes to cartridge space (`0x8000..=0xFFFF`), e.g. UxROM bank select.
-    pub fn write_prg(&mut self, _addr: u16, data: u8) {
-        if self.mapper == 2 {
-            let num_banks = (self.prg_rom.len() / Self::PRG_BANK_SIZE).max(1);
-            self.prg_bank = (data as usize) % num_banks;
+    /// Handle CPU writes to cartridge space (`0x8000..=0xFFFF`).
+    pub fn write_prg(&mut self, addr: u16, data: u8) {
+        match self.mapper {
+            1 => {
+                if (data & 0x80) != 0 {
+                    self.mmc1_shift = 0x10;
+                    self.mmc1_control |= 0x0C;
+                } else {
+                    let complete = (self.mmc1_shift & 1) != 0;
+                    self.mmc1_shift = (self.mmc1_shift >> 1) | ((data & 1) << 4);
+                    if complete {
+                        let val = self.mmc1_shift;
+                        match addr {
+                            0x8000..=0x9FFF => self.mmc1_control = val,
+                            0xA000..=0xBFFF => self.mmc1_chr0 = val as usize,
+                            0xC000..=0xDFFF => self.mmc1_chr1 = val as usize,
+                            0xE000..=0xFFFF => self.prg_bank = (val & 0x0F) as usize,
+                            _ => {}
+                        }
+                        self.mmc1_shift = 0x10;
+                    }
+                }
+            }
+            2 => {
+                let num_banks = (self.prg_rom.len() / Self::PRG_BANK_SIZE).max(1);
+                self.prg_bank = (data as usize) % num_banks;
+            }
+            _ => {}
         }
     }
 }
@@ -196,5 +295,44 @@ mod tests {
         assert_eq!(cart.read_prg(0x8000), 0x12);
         // 0xC000 remains fixed to bank 3
         assert_eq!(cart.read_prg(0xC000), 0x13);
+    }
+
+    #[test]
+    fn parses_mapper1_mmc1_and_switches_prg_and_chr_via_serial_writes() {
+        let mut rom = make_test_ines(4, 4, 1); // 4 x 16 KB PRG, 4 x 8 KB (8 x 4 KB) CHR, Mapper 1
+        rom[16] = 0x10;
+        rom[16 + 16384] = 0x11;
+        rom[16 + 2 * 16384] = 0x12;
+        rom[16 + 3 * 16384] = 0x13;
+
+        // Mark 4 KB CHR bank 2 (offset 2 * 4096)
+        let chr_start = 16 + 4 * 16384;
+        rom[chr_start + 2 * 4096] = 0xAA;
+
+        let mut cart = Cartridge::from_ines(&rom).expect("valid Mapper 1 ROM");
+        assert_eq!(cart.mapper, 1);
+        // Default MMC1 mode 3: 0xC000 fixed to last bank (3)
+        assert_eq!(cart.read_prg(0xC000), 0x13);
+
+        // Helper: write 5 bits serially (LSB first) to an MMC1 register
+        let write_mmc1 = |c: &mut Cartridge, addr: u16, val: u8| {
+            for bit in 0..5 {
+                c.write_prg(addr, (val >> bit) & 1);
+            }
+        };
+
+        // Select PRG bank 2 at 0xE000..=0xFFFF
+        write_mmc1(&mut cart, 0xE000, 2);
+        assert_eq!(cart.read_prg(0x8000), 0x12);
+        assert_eq!(cart.read_prg(0xC000), 0x13);
+
+        // Enable 4 KB CHR mode (bit 4 = 0x10) and vertical mirroring (bits 0..1 = 2) -> 0x1E
+        write_mmc1(&mut cart, 0x8000, 0x1E);
+        assert_eq!(cart.active_mirroring(), Mirroring::Vertical);
+
+        // Select 4 KB CHR bank 2 at 0xA000..=0xBFFF
+        write_mmc1(&mut cart, 0xA000, 2);
+        let (chr_lo, _chr_hi) = cart.chr_4kb_banks();
+        assert_eq!(chr_lo[0], 0xAA);
     }
 }

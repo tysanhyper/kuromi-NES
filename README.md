@@ -26,7 +26,7 @@ A Nintendo Entertainment System (NES) emulator written from scratch in **Rust** 
 | `Enter` | Start |
 | `Shift` | Select |
 
-You can also drag-and-drop any local Mapper 0 (`NROM`) or Mapper 2 (`UxROM`) `.nes` ROM file onto the screen—ROMs are parsed and executed 100% client-side.
+You can also drag-and-drop any local Mapper 0 (`NROM`), Mapper 1 (`MMC1`), or Mapper 2 (`UxROM`) `.nes` ROM file onto the screen—ROMs are parsed and executed 100% client-side.
 
 ## Development & Build
 
