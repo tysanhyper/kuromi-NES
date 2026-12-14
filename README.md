@@ -8,6 +8,7 @@ A Nintendo Entertainment System (NES) emulator written from scratch in **Rust** 
 | :--- | :--- | :--- |
 | `src/cpu.rs` | **Ricoh 2A03 / MOS 6502 CPU** | Full addressing modes (`Immediate`, `ZeroPage`, `ZeroPageX/Y`, `Absolute`, `AbsoluteX/Y`, `IndirectX/Y`), `NV-BDIZC` status flags, stack operations, `NMI`/`IRQ`/`RTI`, and 6502 indirect `JMP` page-boundary wrap behavior |
 | `src/ppu.rs` | **Ricoh 2C02 PPU** | `256×240` RGBA framebuffer, 2bpp planar CHR tile decoding, 64-color NTSC system palette, `0x2000..=0x2007` registers, `0x4014` OAM DMA, `PPUSCROLL` + 4-nametable mirroring, `8×8` & `8×16` sprites with H/V flip, and writable CHR-RAM |
+| `src/apu.rs` | **Ricoh 2A03 APU** | Pulse 1, Pulse 2, Triangle, and Noise channels (`0x4000..=0x4015`), length counters, envelopes, and NES non-linear mixer (`44.1 kHz` Web Audio) |
 | `src/cartridge.rs` | **iNES Cartridge & Mappers** | `.nes` header parser supporting **Mapper 0 (`NROM`)** (16 KB mirrored / 32 KB) and **Mapper 2 (`UxROM`)** dynamic 16 KB PRG bank switching + CHR-RAM |
 | `src/bus.rs` | **Memory Bus** | Decoupled `Bus` trait and `NesBus` routing 2 KB mirrored CPU RAM (`0x0000..=0x1FFF`), PPU registers, OAM DMA, Joypad, and Cartridge space |
 | `src/joypad.rs` | **Standard NES Controller** | `0x4016` strobe latch and 8-bit serial shift register |

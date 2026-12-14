@@ -95,3 +95,21 @@ pub extern "C" fn nes_get_mapper() -> i32 {
         None => -1,
     })
 }
+
+/// Return a pointer to the current frame's `44.1 kHz` mono `f32` audio buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn nes_get_audio_ptr() -> *const f32 {
+    CONSOLE.with(|c| match c.borrow().as_ref() {
+        Some(nes) => nes.bus.apu.sample_buffer.as_ptr(),
+        None => std::ptr::null(),
+    })
+}
+
+/// Return the number of `f32` samples in the current frame's audio buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn nes_get_audio_len() -> usize {
+    CONSOLE.with(|c| match c.borrow().as_ref() {
+        Some(nes) => nes.bus.apu.sample_buffer.len(),
+        None => 0,
+    })
+}

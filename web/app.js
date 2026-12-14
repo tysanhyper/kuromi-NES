@@ -29,6 +29,7 @@ const mapperBadgeEl = document.getElementById("mapperBadge");
 const fpsCounterEl = document.getElementById("fpsCounter");
 const romInputEl = document.getElementById("romInput");
 const demoBtnEl = document.getElementById("demoBtn");
+const audioBtnEl = document.getElementById("audioBtn");
 const dropZoneEl = document.getElementById("dropZone");
 
 let wasm = null;
@@ -36,6 +37,57 @@ let frameCount = 0;
 let lastFpsTime = performance.now();
 let lastFrameTime = performance.now();
 let accumulator = 0;
+
+// Web Audio ring buffer (44.1 kHz mono)
+const AUDIO_RING_SIZE = 8192;
+const audioRing = new Float32Array(AUDIO_RING_SIZE);
+let audioReadPos = 0;
+let audioWritePos = 0;
+let audioCtx = null;
+let audioMuted = false;
+
+function initAudio() {
+  if (audioCtx) {
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+    return;
+  }
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) return;
+
+  audioCtx = new AudioContext({ sampleRate: 44100 });
+  const processor = audioCtx.createScriptProcessor(1024, 0, 1);
+  processor.onaudioprocess = (e) => {
+    const out = e.outputBuffer.getChannelData(0);
+    for (let i = 0; i < out.length; i += 1) {
+      if (audioMuted || audioReadPos === audioWritePos) {
+        out[i] = 0;
+      } else {
+        out[i] = audioRing[audioReadPos];
+        audioReadPos = (audioReadPos + 1) % AUDIO_RING_SIZE;
+      }
+    }
+  };
+  processor.connect(audioCtx.destination);
+}
+
+function pushAudioSamples() {
+  if (!wasm || audioMuted) return;
+  const ptr = wasm.nes_get_audio_ptr();
+  const len = wasm.nes_get_audio_len();
+  if (ptr === 0 || len === 0) return;
+
+  const samples = new Float32Array(wasm.memory.buffer, ptr, len);
+  for (let i = 0; i < len; i += 1) {
+    const nextWrite = (audioWritePos + 1) % AUDIO_RING_SIZE;
+    if (nextWrite === audioReadPos) {
+      audioReadPos = (audioReadPos + 1) % AUDIO_RING_SIZE; // drop oldest if ahead
+    }
+    audioRing[audioWritePos] = samples[i];
+    audioWritePos = nextWrite;
+  }
+}
 
 function updateTelemetry(name) {
   romNameEl.textContent = name;
@@ -71,6 +123,7 @@ function renderLoop(now) {
         imageData.data.set(pixels);
         ctx.putImageData(imageData, 0, 0);
       }
+      pushAudioSamples();
       frameCount += 1;
       accumulator -= FRAME_MS;
     }
@@ -85,11 +138,18 @@ function renderLoop(now) {
 }
 
 window.addEventListener("keydown", (e) => {
+  initAudio();
   const btn = KEY_MAP[e.code];
   if (btn !== undefined && wasm) {
     e.preventDefault();
     wasm.nes_set_button(btn, 1);
   }
+});
+
+audioBtnEl.addEventListener("click", () => {
+  initAudio();
+  audioMuted = !audioMuted;
+  audioBtnEl.textContent = audioMuted ? "Sound: Off" : "Sound: On";
 });
 
 window.addEventListener("keyup", (e) => {

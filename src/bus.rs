@@ -1,3 +1,4 @@
+use crate::apu::Apu;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
 use crate::ppu::Ppu;
@@ -28,6 +29,8 @@ pub struct NesBus {
     ram: [u8; 2048],
     /// 2C02 Picture Processing Unit (`0x2000..=0x3FFF`).
     pub ppu: Ppu,
+    /// 2A03 Audio Processing Unit (`0x4000..=0x4013`, `0x4015`).
+    pub apu: Apu,
     /// Player 1 NES controller (`0x4016`).
     pub joypad1: Joypad,
     /// Plugged-in game cartridge (`0x8000..=0xFFFF`).
@@ -39,6 +42,7 @@ impl NesBus {
         Self {
             ram: [0; 2048],
             ppu: Ppu::new(),
+            apu: Apu::new(),
             joypad1: Joypad::new(),
             cartridge,
         }
@@ -71,6 +75,8 @@ impl Bus for NesBus {
                 &self.cartridge.chr_rom,
                 self.cartridge.mirroring,
             ),
+            // APU status register
+            0x4015 => self.apu.read_status(),
             // Player 1 controller
             0x4016 => self.joypad1.read(),
             // Cartridge PRG-ROM space
@@ -89,6 +95,8 @@ impl Bus for NesBus {
                 self.cartridge.has_chr_ram,
                 self.cartridge.mirroring,
             ),
+            // APU registers
+            0x4000..=0x4013 | 0x4015 => self.apu.write_register(addr, data),
             // OAM DMA: copy 256 bytes from CPU page `data * 0x0100` into PPU OAM
             0x4014 => {
                 let page_base = (data as u16) << 8;

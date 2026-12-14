@@ -42,6 +42,7 @@ impl NesConsole {
             }
         }
 
+        self.bus.apu.generate_frame_samples();
         &self.bus.ppu.frame_buffer
     }
 }
