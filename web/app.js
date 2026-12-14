@@ -134,6 +134,19 @@ dropZoneEl.addEventListener("drop", async (e) => {
 async function init() {
   const { instance } = await WebAssembly.instantiateStreaming(fetch("kurones.wasm"));
   wasm = instance.exports;
+
+  try {
+    const res = await fetch("game.nes");
+    if (res.ok) {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      loadRomBytes(bytes, "game.nes");
+      requestAnimationFrame(renderLoop);
+      return;
+    }
+  } catch {
+    // Fall back to built-in demo ROM if game.nes is absent
+  }
+
   wasm.nes_load_demo();
   updateTelemetry("Demo ROM (6502)");
   requestAnimationFrame(renderLoop);
